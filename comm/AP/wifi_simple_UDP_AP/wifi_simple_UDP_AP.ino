@@ -18,7 +18,7 @@ int axis_x = 512;
 int axis_y = 512;
 
 // アクセスポイントの立ち上げ
-char SSID[] = "cafe_00";
+char SSID[] = "cafe_20";
 char PASS[] = "123456789";
 IPAddress IP_1(192, 48, 56, 1); //AP側のIPアドレス
 IPAddress IP_2(192, 48, 56, 2); //Processing側のIPアドレス
