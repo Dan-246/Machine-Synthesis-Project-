@@ -37,6 +37,13 @@ boolean first_Pressed = false;
 boolean second_Pressed = false;
 boolean third_Pressed = false;
 boolean fourth_Pressed = false;
+boolean up_Pressed = false;
+boolean down_Pressed = false;
+boolean enter_Pressed = false;
+
+// アーム
+int degree=0;
+int catch_flag=0;
 
 // ギア（1~4)
 int gear=1;
@@ -98,6 +105,8 @@ void draw() {
   text("Gear : "+ gear,50,120);
   text("X axis (A / D): " + axis[0], 50, 160);
   text("Y axis (S / W): " + axis[1], 50, 200);  
+  //text("Arm degree : "+ degree, 50 240);
+  //text("Catch flag : " + catch_flag, 50 280);
   
   
   // 毎フレーム受信を試す（データが無ければすぐ戻る）
@@ -134,6 +143,8 @@ void keyPressed() {
   if (key == '2') second_Pressed = true;
   if (key == '3') third_Pressed = true;
   if (key == '4') fourth_Pressed = true;  
+  //if (key == 'UP') up_Pressed = true;
+  //if(key == 'DOWN') down_Pressed = true;
   
   // キー入力時に即座に軸の値を更新して送信
   updateAxis();

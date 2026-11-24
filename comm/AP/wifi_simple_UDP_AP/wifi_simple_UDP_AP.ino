@@ -46,7 +46,7 @@ int R_Msignal = 0;
 int L_Msignal = 0;
 
 //方向転換の強さ
-const int turn_lv = 40;
+const int turn_lv = 600;
 
 enum Motor { R_Motor,
              L_Motor };
@@ -141,14 +141,14 @@ void L_encord() {
 }
 
 void MotorControl(int signal_x, int signal_y) {
-  int Msignal_x = (int)map(Msignal_x, 0, 1023, -turn_lv, turn_lv);
-  int Msignal_y = (int)map(Msignal_y, 0, 1023, -255, 255);
+  int Msignal_x = (int)map(signal_x, 0, 1023, -turn_lv, turn_lv);
+  int Msignal_y = (int)map(signal_y, 0, 1023, -255, 255);
   R_Msignal = -Msignal_x + Msignal_y;
   L_Msignal = Msignal_x + Msignal_y;
 
 
-  MotorDrive(R_Motor, Msignal_x, Msignal_y);
-  MotorDrive(L_Motor, Msignal_x, Msignal_y);
+  MotorDrive(R_Motor, R_Msignal, L_Msignal);
+  MotorDrive(L_Motor, R_Msignal, L_Msignal);
 }
 
 //Msignalは-255~255//
