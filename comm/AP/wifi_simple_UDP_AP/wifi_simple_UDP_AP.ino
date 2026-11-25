@@ -51,6 +51,17 @@ const int turn_lv = 150;
 enum Motor { R_Motor,
              L_Motor };
 
+//サーミスタ用ピン
+const int thermo = A0;
+
+//サーミスタ用リスト
+int thermo_list[5];
+const int SIZE = 5; // 要素数
+int buffer[SIZE]; // 値を格納する配列
+int writeIndex = 0; // 次に書き込む位置
+int dataCount = 0;  // 現在入っているデータの数（最大5)
+float thermoAverage = 0.0;
+
 void setup() {
   //ロータリーエンコーダの割り込み
   attachInterrupt(digitalPinToInterrupt(R_ENC), R_encord, CHANGE);
@@ -221,4 +232,35 @@ void LED_print(int x, int y, char text[], int scroll) {
   matrix.println(text);
   matrix.endText(scroll);
   matrix.endDraw();
+}
+
+//サーミスタ　リングバッファ
+// 値を追加する関数（満杯なら一番古い値を上書き）
+void addValue(int newValue) {
+  buffer[writeIndex] = newValue; // 書き込み位置を1つ進め、5になったら0に戻る（剰余演算）
+  writeIndex = (writeIndex + 1) % SIZE; // まだ5個埋まっていない場合のみカウントを増やす
+  if (dataCount < SIZE) {
+    dataCount++;
+  }
+}
+
+// デバッグ用print関数
+void printFIFO() {
+  Serial.print("現在のリスト（古い順）: ");
+  int oldestIndex = (dataCount < SIZE) ? 0 : writeIndex; // 一番古いデータの位置を計算
+  for (int i = 0; i < dataCount; i++) {
+    int index = (oldestIndex + i) % SIZE;
+    Serial.print(buffer[index]);
+    Serial.print(" ");
+  }
+  Serial.println();
+}
+
+float getAverage(){
+  if(dataCount == 0) return 0.0; // 0除算防止
+  long sum = 0;  // 合計値が大きくなってもオーバーフローしないようlong型にする
+  for (int i = 0; i < dataCount; i++) {
+    sum += buffer[i];
+  }
+  return (float)sum / dataCount; // 小数点以下まで正確に計算するためfloatにキャストして割る
 }
