@@ -63,6 +63,9 @@ int dataCount = 0;  // 現在入っているデータの数（最大5)
 float thermoAverage = 0.0;
 int tableTemp = 0; // テーブル温度（0:cool,1:hot）
 
+int PC_PORT = 6001;
+bool isCheckingThermo = false; // Jキーが押されているかのフラグ
+
 void setup() {
   //ロータリーエンコーダの割り込み
   attachInterrupt(digitalPinToInterrupt(R_ENC), R_encord, CHANGE);
@@ -89,32 +92,23 @@ void loop() {
     LED_print(0, 1, "NOC", NO_SCROLL);
     return;
   }
-  // UDPパケットの受信（4バイト: X上位, X下位, Y上位, Y下位）
+  // UDPパケットの受信（5バイト: X上位, X下位, Y上位, Y下位, Jキー状態）
   int packetSize = udp.parsePacket();
-  if (packetSize >= 4) {
-    byte rx_byte[4];
-    udp.read(rx_byte, 4);
+  if (packetSize >= 5) {
+    byte rx_byte[5];
+    udp.read(rx_byte, 5);
     // 1バイト目を上位、2バイト目を下位としてX軸値を結合 (0〜1023)
     signal_x = ((rx_byte[0] & 0xFF) << 8) | (rx_byte[1] & 0xFF);
     // 3バイト目を上位、4バイト目を下位としてY軸値を結合 (0〜1023)
     signal_y = ((rx_byte[2] & 0xFF) << 8) | (rx_byte[3] & 0xFF);
+    // 5バイト目からJキーの状態を取得
+    isCheckingThermo = (rx_byte[4] == 1);
     // シリアルモニタへのデバッグ出力
-    Serial.print("Received axis -> X: ");
-    Serial.print(signal_x);
-    Serial.print(" | Y: ");
-    Serial.println(signal_y);
-    // LEDマトリクスに機体の進行方向を表示
-    if (signal_y > 600) {
-      LED_print(0, 1, "FWD", NO_SCROLL);  // 前進 (Forward)
-    } else if (signal_y < 400) {
-      LED_print(0, 1, "REV", NO_SCROLL);  // 後退 (Reverse)
-    } else if (signal_x > 600) {
-      LED_print(0, 1, "RGT", NO_SCROLL);  // 右旋回 (Right)
-    } else if (signal_x < 400) {
-      LED_print(0, 1, "LFT", NO_SCROLL);  // 左旋回 (Left)
-    } else {
-      LED_print(0, 1, "STP", NO_SCROLL);  // 停止 (Stop)
-    }
+    // Serial.print("Received axis -> X: ");
+    // Serial.print(signal_x);
+    // Serial.print(" | Y: ");
+    // Serial.println(signal_y);
+
     // パケット内の残りのデータをクリア
     while (udp.available() > 0) {
       udp.read();
@@ -122,13 +116,30 @@ void loop() {
   }
   // A0から読んだ値をProcessing(IP_2)へWiFi送信
   if (millis() - lastSendAt >= SEND_INTERVAL) {
-    int value = analogRead(A0);
-    byte tx[2];
-    tx[0] = highByte(value);
-    tx[1] = lowByte(value);
-    udp.beginPacket(IP_2, PORT);
-    udp.write(tx, 2);
-    udp.endPacket();
+    if (isCheckingThermo) {
+      // Jキーが押されている間だけ温度チェックを実行し、LEDに表示
+      thermoCheck();
+      
+      // 判定結果(tableTemp: 1=HOT, 0=COOL)をProcessing(IP_2, ポート6001)へ送信
+      byte tx[1];
+      tx[0] = (byte)tableTemp;
+      udp.beginPacket(IP_2, PC_PORT);
+      udp.write(tx, 1);
+      udp.endPacket();
+    } else {
+      // Jキーが押されていない時は通常の進行方向をLEDに表示
+      if (signal_y > 600) {
+        LED_print(0, 1, "FWD", NO_SCROLL);
+      } else if (signal_y < 400) {
+        LED_print(0, 1, "REV", NO_SCROLL);
+      } else if (signal_x > 600) {
+        LED_print(0, 1, "RGT", NO_SCROLL);
+      } else if (signal_x < 400) {
+        LED_print(0, 1, "LFT", NO_SCROLL);
+      } else {
+        LED_print(0, 1, "STP", NO_SCROLL);
+      }
+    }
     lastSendAt = millis();
   }
   MotorControl(signal_x, signal_y);
@@ -273,7 +284,7 @@ void thermoCheck(){
   printFIFO();
   thermoAverage = getAverage();
   Serial.println(thermoAverage);
-  if(thermoAverage <= 900){
+  if(thermoAverage <= 850){
     LED_print(0, 1, "HOT", NO_SCROLL);
     tableTemp = 1;
     Serial.println("======HOT======");

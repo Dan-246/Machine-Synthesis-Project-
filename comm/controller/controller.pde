@@ -40,6 +40,8 @@ boolean fourth_Pressed = false;
 boolean up_Pressed = false;
 boolean down_Pressed = false;
 boolean enter_Pressed = false;
+boolean jPressed = false; // 温度チェックコマンド
+String thermoStatus = "---"; // 温度判定結果の表示用
 
 // アーム
 int degree=0;
@@ -111,30 +113,35 @@ void draw() {
   
   // 毎フレーム受信を試す（データが無ければすぐ戻る）
   // Arduino側はセンサ値を2バイト（上位/下位）で送ってくる想定
-  byte[] rx = new byte[2];
+  byte[] rx = new byte[1];
   DatagramPacket packet = new DatagramPacket(rx, rx.length);
   try {
     socket.receive(packet);
+    if(packet.getLength()>=1){
+      int status = rx[0] & 0xFF;
+      if (status == 1){
+        thermoStatus = "HOT";
+      } else {
+        thermoStatus = "COOL";
+      }
+    }
   } catch (SocketTimeoutException e) {
-    return;
+
   } catch (Exception e) {
-    // 教材用簡略版: 受信失敗は無視
-    return;
+
   }
 
-  if (packet.getLength() < 2) {
-    return;
+// 画面に温度判定結果を表示（Jが押されていない時は "---" に戻す）
+  if (!jPressed) {
+    thermoStatus = "---";
   }
-
-  // byteはsignedなので、0xFFマスクしてunsignedとして扱う
-  int high = rx[0] & 0xFF;
-  int low = rx[1] & 0xFF;
-  int value = (high << 8) | low;
-
-  drawSensorValue(value);
+  fill(255);
+  text("Thermo (J): " + thermoStatus, 50, 250);
 }
 
 void keyPressed() {
+// 押される前の状態を保存（キーリピート判定用）
+  boolean prevState = wPressed || aPressed || sPressed || dPressed || first_Pressed || second_Pressed || third_Pressed || fourth_Pressed || jPressed;
   if (key == 'w' || key == 'W') wPressed = true;
   if (key == 'a' || key == 'A') aPressed = true;
   if (key == 's' || key == 'S') sPressed = true;
@@ -143,12 +150,19 @@ void keyPressed() {
   if (key == '2') second_Pressed = true;
   if (key == '3') third_Pressed = true;
   if (key == '4') fourth_Pressed = true;  
+  if (key == 'j' || key == 'J') jPressed = true;
   //if (key == 'UP') up_Pressed = true;
   //if(key == 'DOWN') down_Pressed = true;
   
-  // キー入力時に即座に軸の値を更新して送信
-  updateAxis();
-  sendAxis();
+// どれかのキーが「新しく押された瞬間」だけ即座に送信（押しっぱなし中はdraw()の50ms間隔に任せる）
+  boolean currState = wPressed || aPressed || sPressed || dPressed || 
+                      first_Pressed || second_Pressed || third_Pressed || fourth_Pressed || jPressed;
+  
+  if (!prevState && currState) {
+    updateAxis();
+    sendAxis();
+    lastSendAt = millis(); // 定期送信タイマーをリセット
+  }
   drawKeyValue(key);
 }
 
@@ -207,28 +221,31 @@ void keyReleased() {
   if (key == '2') second_Pressed = false;
   if (key == '3') third_Pressed = false;
   if (key == '4') fourth_Pressed = false;
+  if (key == 'j' || key == 'J') jPressed = false;
 
   // キーを離した瞬間に即座に軸の値を更新して送信（停止などを即反映）
   updateAxis();
   sendAxis();
 }
 
-// axis (X, Y) を4バイト（各軸2バイト: 上位・下位）のUDPパケットとして送信する関数
+// axis (X, Y) と jPressed の状態を5バイトのUDPパケットとして送信する関数
 void sendAxis() {
   if (socket == null || remoteAddress == null) return;
 
-  byte[] tx = new byte[4];
+  byte[] tx = new byte[5];
   // X軸 (0〜1023)
   tx[0] = (byte)((axis[0] >> 8) & 0xFF); // X上位バイト
   tx[1] = (byte)(axis[0] & 0xFF);        // X下位バイト
   // Y軸 (0〜1023)
   tx[2] = (byte)((axis[1] >> 8) & 0xFF); // Y上位バイト
   tx[3] = (byte)(axis[1] & 0xFF);        // Y下位バイト
+  // Jキーの状態 (押下中: 1, 非押下: 0)
+  tx[4] = (byte)(jPressed ? 1 : 0);
 
   DatagramPacket packet = new DatagramPacket(tx, tx.length, remoteAddress, PORT);
   try {
     socket.send(packet);
   } catch (Exception e) {
-    // 教材用簡略版: 送信失敗は無視（なにもしない）
+    // 送信失敗は無視（なにもしない）
   }
 }
