@@ -1,3 +1,13 @@
+//WiFI関連のライブラリ
+#include "WiFiS3.h"
+#include "WiFiUdp.h"
+#include "ArduinoGraphics.h"
+#include "Arduino_LED_Matrix.h"
+
+ArduinoLEDMatrix matrix;
+char message[10];
+
+
 const int thermo = A0;
 int thermo_list[5];
 const int SIZE = 5; // 要素数
@@ -5,25 +15,30 @@ int buffer[SIZE]; // 値を格納する配列
 int writeIndex = 0; // 次に書き込む位置
 int dataCount = 0;  // 現在入っているデータの数（最大5)
 float thermoAverage = 0.0;
+int tableTemp = 0; // テーブル温度（0:cool,1:hot）
 
 
 
 void setup() {
   Serial.begin(115200);
+  matrix.begin();
 }
 
 void loop() {
-  while(true){
-    addValue(analogRead(thermo));
-    printFIFO();
-    thermoAverage = getAverage();
-    if(thermoAverage <= 900){
-      Serial.println("======HOT======");
-      delay(100000);
-      break;
-    }
-    delay(500);
-  }
+  // while(true){
+  //   addValue(analogRead(thermo));
+  //   printFIFO();
+  //   thermoAverage = getAverage();
+  //   if(thermoAverage <= 900){
+  //     Serial.println("======HOT======");
+  //     delay(100000);
+  //     break;
+  //   }
+  //   delay(500);
+  // }
+
+  thermoCheck();
+  delay(500);
 }
 
 // 値を追加する関数（満杯なら一番古い値を上書き）
@@ -58,4 +73,30 @@ float getAverage(){
   }
   // 小数点以下まで正確に計算するためfloatにキャストして割る
   return (float)sum / dataCount;
+}
+
+void LED_print(int x, int y, char text[], int scroll) {
+  matrix.beginDraw();
+  matrix.textScrollSpeed(80);
+  matrix.stroke(0xFFFFFFFF);
+  matrix.textFont(Font_4x6);
+  matrix.beginText(x, y, 0xFFFFFF);
+  matrix.println(text);
+  matrix.endText(scroll);
+  matrix.endDraw();
+}
+
+void thermoCheck(){
+  addValue(analogRead(thermo));
+  printFIFO();
+  thermoAverage = getAverage();
+  Serial.println(thermoAverage);
+  if(thermoAverage <= 900){
+    LED_print(0, 1, "HOT", NO_SCROLL);
+    tableTemp = 1;
+    Serial.println("======HOT======");
+  } else{
+    LED_print(0,1," 0 ",NO_SCROLL);
+    tableTemp = 0;
+  }
 }
