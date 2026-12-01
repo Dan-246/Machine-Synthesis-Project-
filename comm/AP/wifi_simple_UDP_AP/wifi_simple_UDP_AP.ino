@@ -61,6 +61,7 @@ int buffer[SIZE]; // 値を格納する配列
 int writeIndex = 0; // 次に書き込む位置
 int dataCount = 0;  // 現在入っているデータの数（最大5)
 float thermoAverage = 0.0;
+int tableTemp = 0; // テーブル温度（0:cool,1:hot）
 
 void setup() {
   //ロータリーエンコーダの割り込み
@@ -234,7 +235,8 @@ void LED_print(int x, int y, char text[], int scroll) {
   matrix.endDraw();
 }
 
-//サーミスタ　リングバッファ
+
+// サーミスタ　リングバッファ
 // 値を追加する関数（満杯なら一番古い値を上書き）
 void addValue(int newValue) {
   buffer[writeIndex] = newValue; // 書き込み位置を1つ進め、5になったら0に戻る（剰余演算）
@@ -263,4 +265,20 @@ float getAverage(){
     sum += buffer[i];
   }
   return (float)sum / dataCount; // 小数点以下まで正確に計算するためfloatにキャストして割る
+}
+
+// サーミスタ用温度チェック関数
+void thermoCheck(){
+  addValue(analogRead(thermo));
+  printFIFO();
+  thermoAverage = getAverage();
+  Serial.println(thermoAverage);
+  if(thermoAverage <= 900){
+    LED_print(0, 1, "HOT", NO_SCROLL);
+    tableTemp = 1;
+    Serial.println("======HOT======");
+  } else{
+    LED_print(0,1," 0 ",NO_SCROLL);
+    tableTemp = 0;
+  }
 }
