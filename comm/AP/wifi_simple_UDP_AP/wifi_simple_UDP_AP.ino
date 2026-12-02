@@ -69,8 +69,8 @@ int PC_PORT = 6001;
 bool isCheckingThermo = false; // Jキーが押されているかのフラグ
 
 // 超音波センサ
-#define TRIG 12
-#define ECHO 11
+#define TRIG 5
+#define ECHO 4
 SR04 sr04 = SR04(ECHO,TRIG);
 long distance;
 
@@ -155,6 +155,7 @@ void loop() {
   // Serial.println(R_count);
   // Serial.print("L_count");
   // Serial.println(L_count);
+  Serial.println(ultrasonicDistance());
 }
 
 void R_encord() {
