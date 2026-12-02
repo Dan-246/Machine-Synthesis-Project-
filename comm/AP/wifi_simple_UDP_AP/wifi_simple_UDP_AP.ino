@@ -3,7 +3,9 @@
 #include "WiFiUdp.h"
 #include "ArduinoGraphics.h"
 #include "Arduino_LED_Matrix.h"
+#include "SR04.h"
 
+//LEDマトリクス
 ArduinoLEDMatrix matrix;
 char message[10];
 
@@ -65,6 +67,12 @@ int tableTemp = 0; // テーブル温度（0:cool,1:hot）
 
 int PC_PORT = 6001;
 bool isCheckingThermo = false; // Jキーが押されているかのフラグ
+
+// 超音波センサ
+#define TRIG 12
+#define ECHO 11
+SR04 sr04 = SR04(ECHO,TRIG);
+long distance;
 
 void setup() {
   //ロータリーエンコーダの割り込み
@@ -143,6 +151,10 @@ void loop() {
     lastSendAt = millis();
   }
   MotorControl(signal_x, signal_y);
+  // Serial.print("R_count:");
+  // Serial.println(R_count);
+  // Serial.print("L_count");
+  // Serial.println(L_count);
 }
 
 void R_encord() {
@@ -292,4 +304,10 @@ void thermoCheck(){
     LED_print(0,1," 0 ",NO_SCROLL);
     tableTemp = 0;
   }
+}
+
+// 超音波センサで距離取得
+long ultrasonicDistance(){
+  distance = sr04.Distance();
+  return distance;
 }
