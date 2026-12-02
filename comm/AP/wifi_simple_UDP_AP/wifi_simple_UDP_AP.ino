@@ -47,6 +47,9 @@ const int L_Motor_b = 11;
 //コントローラー信号0~1023
 int signal_x = 512;
 int signal_y = 512;
+int arm_angle = 0;
+bool catch_command = false;
+bool autonomous_command = false;
 
 //モーター駆動用信号
 int R_Msignal = 0;
@@ -109,11 +112,11 @@ void setup() {
   pinMode(A0, INPUT);
   wifi_setup();
 
-  // //サーボの設定
-  // arm.attach(10);
-  // catcher.attach(11);
-  // arm.write(90);
-  // catcher.write(90);
+  //サーボの設定
+  arm.attach(10);
+  catcher.attach(11);
+  arm.write(90);
+  catcher.write(90);
 }
 
 void loop() {
@@ -124,15 +127,23 @@ void loop() {
   }
   // UDPパケットの受信（5バイト: X上位, X下位, Y上位, Y下位, Jキー状態）
   int packetSize = udp.parsePacket();
-  if (packetSize >= 5) {
-    byte rx_byte[5];
-    udp.read(rx_byte, 5);
+  if (packetSize >= 8) {
+    byte rx_byte[8];
+    int bytesRead = udp.read(rx_byte, sizeof(rx_byte));
     // 1バイト目を上位、2バイト目を下位としてX軸値を結合 (0〜1023)
     signal_x = ((rx_byte[0] & 0xFF) << 8) | (rx_byte[1] & 0xFF);
     // 3バイト目を上位、4バイト目を下位としてY軸値を結合 (0〜1023)
     signal_y = ((rx_byte[2] & 0xFF) << 8) | (rx_byte[3] & 0xFF);
     // 5バイト目からJキーの状態を取得
-    isCheckingThermo = (rx_byte[4] == 1);
+    if (bytesRead == sizeof(rx_byte)) {
+      // 5-8バイト目: 温度確認、アーム角度、キャッチ、オート走行
+      isCheckingThermo = (rx_byte[4] != 0);
+      arm_angle = constrain((int)rx_byte[5], 0, 180);
+      catch_command = (rx_byte[6] != 0);
+      autonomous_command = (rx_byte[7] != 0);
+      arm.write(arm_angle);
+      catcher.write(catch_command ? 180 : 90);
+    }
     // シリアルモニタへのデバッグ出力
     // Serial.print("Received axis -> X: ");
     // Serial.print(signal_x);
@@ -172,13 +183,16 @@ void loop() {
     }
     lastSendAt = millis();
   }
-  // MotorControl(signal_x, signal_y);
+  if (autonomous_command) {
+    auto_control(auto_control_num);
+  } else {
+    MotorControl(signal_x, signal_y);
+  }
   // Serial.print("R_count:");
   // Serial.println(R_count);
   // Serial.print("L_count");
   // Serial.println(L_count);
   Serial.println(ultrasonicDistance());
-  auto_control(auto_control_num);
 }
 
 void R_encord() {
