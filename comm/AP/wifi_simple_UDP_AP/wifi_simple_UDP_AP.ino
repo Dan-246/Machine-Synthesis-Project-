@@ -113,8 +113,8 @@ void setup() {
   wifi_setup();
 
   //サーボの設定
-  arm.attach(10);
-  catcher.attach(11);
+  arm.attach(12);
+  catcher.attach(13);
   arm.write(90);
   catcher.write(90);
 }
@@ -141,8 +141,14 @@ void loop() {
       arm_angle = constrain((int)rx_byte[5], 0, 180);
       catch_command = (rx_byte[6] != 0);
       autonomous_command = (rx_byte[7] != 0);
+      Serial.println(arm_angle);
       arm.write(arm_angle);
       catcher.write(catch_command ? 180 : 90);
+      if(rx_byte[6] == 0){
+        catcher.write(0);
+      } else if(rx_byte[6] == 1){
+        catcher.write(45);
+      }
     }
     // シリアルモニタへのデバッグ出力
     // Serial.print("Received axis -> X: ");
@@ -192,7 +198,7 @@ void loop() {
   // Serial.println(R_count);
   // Serial.print("L_count");
   // Serial.println(L_count);
-  Serial.println(ultrasonicDistance());
+  // Serial.println(ultrasonicDistance());
 }
 
 void R_encord() {
