@@ -398,7 +398,7 @@ void auto_straight(int pulse_num) {
       }
       if (pulse_num > auto_R_count && pulse_num <= auto_L_count) {
         R_Msignal = constrain(kP * (pulse_num - auto_R_count), auto_motor_min, auto_motor_max);
-        MotorDrive(L_Msignal, 0);
+        MotorDrive(R_Msignal, 0);
       }
     }
     //目標値
@@ -426,7 +426,7 @@ void auto_straight(int pulse_num) {
       }
       if (pulse_num < auto_R_count && pulse_num >= auto_L_count) {
         R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_min, -auto_motor_max);
-        MotorDrive(L_Msignal, 0);
+        MotorDrive(R_Msignal, 0);
       }
     }
     //目標値
