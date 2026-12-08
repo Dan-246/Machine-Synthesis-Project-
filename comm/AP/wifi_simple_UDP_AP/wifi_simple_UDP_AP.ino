@@ -89,7 +89,7 @@ int auto_L_count = 0;
 int auto_control_num = 0;
 
 const int kP = 20;  //比例ゲイン
-const int auto_motor_min = 30;
+const int auto_motor_min = 50;
 const int auto_motor_max = 255;
 
 
@@ -190,9 +190,10 @@ void loop() {
     lastSendAt = millis();
   }
   if (autonomous_command) {
-    auto_control(auto_control_num);
+    auto_control();
   } else {
     MotorControl(signal_x, signal_y);
+    Serial.println(L_count);
   }
   // Serial.print("R_count:");
   // Serial.println(R_count);
@@ -360,7 +361,7 @@ long ultrasonicDistance(){
   return distance;
 }
 
-void auto_control(int auto_control_num) {
+void auto_control() {
   switch (auto_control_num) {
     case 0:{
       auto_straight(100);
@@ -414,18 +415,18 @@ void auto_straight(int pulse_num) {
   if (pulse_num < 0) {
     //目標値前
     if (pulse_num < auto_R_count && pulse_num < auto_L_count) {
-      R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_min, -auto_motor_max);
-      L_Msignal = constrain(kP * (pulse_num - auto_L_count), -auto_motor_min, -auto_motor_max);
+      R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_max, -auto_motor_min);
+      L_Msignal = constrain(kP * (pulse_num - auto_L_count), -auto_motor_max, -auto_motor_min);
       MotorDrive(R_Msignal, L_Msignal);
     }
     //目標付近
     {
       if (pulse_num >= auto_R_count && pulse_num < auto_L_count) {
-        L_Msignal = constrain(kP * (pulse_num - auto_L_count), -auto_motor_min, -auto_motor_max);
+        L_Msignal = constrain(kP * (pulse_num - auto_L_count), -auto_motor_max, -auto_motor_min);
         MotorDrive(0, L_Msignal);
       }
       if (pulse_num < auto_R_count && pulse_num >= auto_L_count) {
-        R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_min, -auto_motor_max);
+        R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_max, -auto_motor_min);
         MotorDrive(R_Msignal, 0);
       }
     }
