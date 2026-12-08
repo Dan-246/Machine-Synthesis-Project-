@@ -39,13 +39,16 @@ boolean third_Pressed = false;
 boolean fourth_Pressed = false;
 boolean up_Pressed = false;
 boolean down_Pressed = false;
-boolean enter_Pressed = false;
+boolean enter_Pressed = false;  // アームキャッチコマンド
+boolean space_Pressed = false; // 自立・遠隔切り替え
 boolean jPressed = false; // 温度チェックコマンド
 String thermoStatus = "---"; // 温度判定結果の表示用
 
 // アーム
-int degree=0;
+int arm_angle=0;  // 0-180の角度
 int catch_flag=0;
+int arm_constant = 10; // アーム角度の変わり幅
+int catch_state = 0;
 
 // ギア（1~4)
 int gear=1;
@@ -107,8 +110,9 @@ void draw() {
   text("Gear : "+ gear,50,120);
   text("X axis (A / D): " + axis[0], 50, 160);
   text("Y axis (S / W): " + axis[1], 50, 200);  
-  //text("Arm degree : "+ degree, 50 240);
-  //text("Catch flag : " + catch_flag, 50 280);
+  text("Arm degree : "+ arm_angle, 50, 300);
+  text("Catch(Enter) : " + catch_flag, 50, 350);
+
   
   
   // 毎フレーム受信を試す（データが無ければすぐ戻る）
@@ -141,7 +145,9 @@ void draw() {
 
 void keyPressed() {
 // 押される前の状態を保存（キーリピート判定用）
-  boolean prevState = wPressed || aPressed || sPressed || dPressed || first_Pressed || second_Pressed || third_Pressed || fourth_Pressed || jPressed;
+  boolean prevState = wPressed || aPressed || sPressed || dPressed ||
+                      first_Pressed || second_Pressed || third_Pressed || fourth_Pressed || jPressed || up_Pressed || down_Pressed || space_Pressed || enter_Pressed ;
+  boolean catchToggled = false;
   if (key == 'w' || key == 'W') wPressed = true;
   if (key == 'a' || key == 'A') aPressed = true;
   if (key == 's' || key == 'S') sPressed = true;
@@ -151,14 +157,21 @@ void keyPressed() {
   if (key == '3') third_Pressed = true;
   if (key == '4') fourth_Pressed = true;  
   if (key == 'j' || key == 'J') jPressed = true;
-  //if (key == 'UP') up_Pressed = true;
-  //if(key == 'DOWN') down_Pressed = true;
+  if (keyCode == UP) up_Pressed = true;
+  if(keyCode == DOWN) down_Pressed = true;
+  // Enterを押した瞬間だけキャッチ状態を反転する（押しっぱなし・キーリピートでは反転しない）
+  if (key == ENTER && !enter_Pressed) {
+    enter_Pressed = true;
+    catch_flag = 1 - catch_flag;
+    catchToggled = true;
+  }
+  if(key == ' ') space_Pressed = true;
   
 // どれかのキーが「新しく押された瞬間」だけ即座に送信（押しっぱなし中はdraw()の50ms間隔に任せる）
   boolean currState = wPressed || aPressed || sPressed || dPressed || 
-                      first_Pressed || second_Pressed || third_Pressed || fourth_Pressed || jPressed;
+                      first_Pressed || second_Pressed || third_Pressed || fourth_Pressed || jPressed || up_Pressed || down_Pressed || space_Pressed || enter_Pressed ;
   
-  if (!prevState && currState) {
+  if (catchToggled || (!prevState && currState)) {
     updateAxis();
     sendAxis();
     lastSendAt = millis(); // 定期送信タイマーをリセット
@@ -182,6 +195,7 @@ void drawKeyValue(char keyValue) {
 
 // キー状態に応じて axis の値を更新する関数
 void updateAxis() {
+  // ギアの段階
   if(first_Pressed){
     gear = 1;
   } else if(second_Pressed){
@@ -209,6 +223,13 @@ void updateAxis() {
   } else {
     axis[1] = NEUTRAL;
   }
+  
+  // アーム角度・キャッチするかしないか
+  if (up_Pressed && !down_Pressed){
+    arm_angle = constrain(arm_angle + arm_constant,0,90);
+  } else if(down_Pressed && !up_Pressed){
+    arm_angle = constrain(arm_angle - arm_constant,0,180);
+  }
 }
 
 // キーが離された瞬間に呼ばれる
@@ -222,6 +243,10 @@ void keyReleased() {
   if (key == '3') third_Pressed = false;
   if (key == '4') fourth_Pressed = false;
   if (key == 'j' || key == 'J') jPressed = false;
+  if (keyCode == UP) up_Pressed = false;
+  if(keyCode == DOWN) down_Pressed = false;
+  if(key == ENTER) enter_Pressed = false;
+  if(key == ' ') space_Pressed = false;
 
   // キーを離した瞬間に即座に軸の値を更新して送信（停止などを即反映）
   updateAxis();
@@ -232,7 +257,7 @@ void keyReleased() {
 void sendAxis() {
   if (socket == null || remoteAddress == null) return;
 
-  byte[] tx = new byte[5];
+  byte[] tx = new byte[8];
   // X軸 (0〜1023)
   tx[0] = (byte)((axis[0] >> 8) & 0xFF); // X上位バイト
   tx[1] = (byte)(axis[0] & 0xFF);        // X下位バイト
@@ -241,6 +266,10 @@ void sendAxis() {
   tx[3] = (byte)(axis[1] & 0xFF);        // Y下位バイト
   // Jキーの状態 (押下中: 1, 非押下: 0)
   tx[4] = (byte)(jPressed ? 1 : 0);
+  // アーム角度
+  tx[5] = (byte)(arm_angle & 0xFF);
+  tx[6] = (byte)(catch_flag); // キャッチ状態（1:キャッチ、0:解除）
+  tx[7] = (byte)(space_Pressed ? 1: 0); // 自律・遠隔切り替え
 
   DatagramPacket packet = new DatagramPacket(tx, tx.length, remoteAddress, PORT);
   try {

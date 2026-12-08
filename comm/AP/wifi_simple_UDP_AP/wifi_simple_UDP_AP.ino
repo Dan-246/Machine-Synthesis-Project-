@@ -5,6 +5,11 @@
 #include "Arduino_LED_Matrix.h"
 #include "SR04.h"
 
+//サーボライブラリ
+#include <Servo.h>
+Servo arm; // 根本
+Servo catcher; // 先端
+
 //LEDマトリクス
 ArduinoLEDMatrix matrix;
 char message[10];
@@ -42,6 +47,9 @@ const int L_Motor_b = 11;
 //コントローラー信号0~1023
 int signal_x = 512;
 int signal_y = 512;
+int arm_angle = 0;
+bool catch_command = false;
+bool autonomous_command = false;
 
 //モーター駆動用信号
 int R_Msignal = 0;
@@ -74,6 +82,17 @@ bool isCheckingThermo = false; // Jキーが押されているかのフラグ
 SR04 sr04 = SR04(ECHO,TRIG);
 long distance;
 
+// auto control
+int auto_R_count = 0;  //割り込み処理に追加しておく
+int auto_L_count = 0;
+
+int auto_control_num = 0;
+
+const int kP = 20;  //比例ゲイン
+const int auto_motor_min = 30;
+const int auto_motor_max = 255;
+
+
 void setup() {
   //ロータリーエンコーダの割り込み
   attachInterrupt(digitalPinToInterrupt(R_ENC), R_encord, CHANGE);
@@ -92,6 +111,12 @@ void setup() {
   matrix.begin();
   pinMode(A0, INPUT);
   wifi_setup();
+
+  //サーボの設定
+  arm.attach(12);
+  catcher.attach(13);
+  arm.write(90);
+  catcher.write(90);
 }
 
 void loop() {
@@ -102,15 +127,29 @@ void loop() {
   }
   // UDPパケットの受信（5バイト: X上位, X下位, Y上位, Y下位, Jキー状態）
   int packetSize = udp.parsePacket();
-  if (packetSize >= 5) {
-    byte rx_byte[5];
-    udp.read(rx_byte, 5);
+  if (packetSize >= 8) {
+    byte rx_byte[8];
+    int bytesRead = udp.read(rx_byte, sizeof(rx_byte));
     // 1バイト目を上位、2バイト目を下位としてX軸値を結合 (0〜1023)
     signal_x = ((rx_byte[0] & 0xFF) << 8) | (rx_byte[1] & 0xFF);
     // 3バイト目を上位、4バイト目を下位としてY軸値を結合 (0〜1023)
     signal_y = ((rx_byte[2] & 0xFF) << 8) | (rx_byte[3] & 0xFF);
     // 5バイト目からJキーの状態を取得
-    isCheckingThermo = (rx_byte[4] == 1);
+    if (bytesRead == sizeof(rx_byte)) {
+      // 5-8バイト目: 温度確認、アーム角度、キャッチ、オート走行
+      isCheckingThermo = (rx_byte[4] != 0);
+      arm_angle = constrain((int)rx_byte[5], 0, 180);
+      catch_command = (rx_byte[6] != 0);
+      autonomous_command = (rx_byte[7] != 0);
+      Serial.println(arm_angle);
+      arm.write(arm_angle);
+      catcher.write(catch_command ? 180 : 90);
+      if(rx_byte[6] == 0){
+        catcher.write(0);
+      } else if(rx_byte[6] == 1){
+        catcher.write(45);
+      }
+    }
     // シリアルモニタへのデバッグ出力
     // Serial.print("Received axis -> X: ");
     // Serial.print(signal_x);
@@ -150,28 +189,36 @@ void loop() {
     }
     lastSendAt = millis();
   }
-  MotorControl(signal_x, signal_y);
+  if (autonomous_command) {
+    auto_control(auto_control_num);
+  } else {
+    MotorControl(signal_x, signal_y);
+  }
   // Serial.print("R_count:");
   // Serial.println(R_count);
   // Serial.print("L_count");
   // Serial.println(L_count);
-  Serial.println(ultrasonicDistance());
+  // Serial.println(ultrasonicDistance());
 }
 
 void R_encord() {
   if (R_Msignal > 0) {
+    auto_R_count = auto_R_count + 1;
     R_count = R_count + 1;
   }
   if (R_Msignal < 0) {
+    auto_R_count = auto_R_count - 1;
     R_count = R_count - 1;
   }
 }
 
 void L_encord() {
   if (L_Msignal > 0) {
+    auto_L_count = auto_L_count + 1;
     L_count = L_count + 1;
   }
   if (L_Msignal < 0) {
+    auto_L_count = auto_L_count - 1;
     L_count = L_count - 1;
   }
 }
@@ -312,3 +359,85 @@ long ultrasonicDistance(){
   distance = sr04.Distance();
   return distance;
 }
+
+void auto_control(int auto_control_num) {
+  switch (auto_control_num) {
+    case 0:{
+      auto_straight(100);
+      break;
+    }
+    case 1:{
+      auto_straight(-100);
+      break;
+    }
+    default:{
+  
+    }
+  }
+}
+
+void auto_count_reset() {
+  auto_R_count = 0;
+  auto_L_count = 0;
+}
+
+void auto_straight(int pulse_num) {
+  //前進
+  if (pulse_num > 0) {
+    //目標値前
+    if (pulse_num > auto_R_count && pulse_num > auto_L_count) {
+      R_Msignal = constrain(kP * (pulse_num - auto_R_count), auto_motor_min, auto_motor_max);
+      L_Msignal = constrain(kP * (pulse_num - auto_L_count), auto_motor_min, auto_motor_max);
+      MotorDrive(R_Msignal, L_Msignal);
+    }
+    //目標付近
+    {
+      if (pulse_num <= auto_R_count && pulse_num > auto_L_count) {
+        L_Msignal = constrain(kP * (pulse_num - auto_L_count), auto_motor_min, auto_motor_max);
+        MotorDrive(0, L_Msignal);
+      }
+      if (pulse_num > auto_R_count && pulse_num <= auto_L_count) {
+        R_Msignal = constrain(kP * (pulse_num - auto_R_count), auto_motor_min, auto_motor_max);
+        MotorDrive(L_Msignal, 0);
+      }
+    }
+    //目標値
+    if (pulse_num <= auto_R_count && pulse_num <= auto_L_count) {
+      R_Msignal = 0;
+      L_Msignal = 0;
+      MotorDrive(0, 0);
+      auto_count_reset();
+      auto_control_num = auto_control_num + 1;
+    }
+  }
+  //後進
+  if (pulse_num < 0) {
+    //目標値前
+    if (pulse_num < auto_R_count && pulse_num < auto_L_count) {
+      R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_min, -auto_motor_max);
+      L_Msignal = constrain(kP * (pulse_num - auto_L_count), -auto_motor_min, -auto_motor_max);
+      MotorDrive(R_Msignal, L_Msignal);
+    }
+    //目標付近
+    {
+      if (pulse_num >= auto_R_count && pulse_num < auto_L_count) {
+        L_Msignal = constrain(kP * (pulse_num - auto_L_count), -auto_motor_min, -auto_motor_max);
+        MotorDrive(0, L_Msignal);
+      }
+      if (pulse_num < auto_R_count && pulse_num >= auto_L_count) {
+        R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_min, -auto_motor_max);
+        MotorDrive(L_Msignal, 0);
+      }
+    }
+    //目標値
+    if (pulse_num >= auto_R_count && pulse_num >= auto_L_count) {
+      R_Msignal = 0;
+      L_Msignal = 0;
+      MotorDrive(0, 0);
+      auto_count_reset();
+      auto_control_num = auto_control_num + 1;
+    }
+  }
+}
+
+
