@@ -2,7 +2,7 @@
 Servo servo1;
 
 void setup() {
-  servo1.attach(10);
+  servo1.attach(12);
   servo1.write(90);
   delay(2000);
 }

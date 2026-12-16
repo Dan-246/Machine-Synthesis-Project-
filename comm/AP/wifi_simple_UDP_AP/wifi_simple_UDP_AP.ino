@@ -115,8 +115,8 @@ void setup() {
   //サーボの設定
   arm.attach(12);
   catcher.attach(13);
-  arm.write(90);
-  catcher.write(90);
+  arm.write(0);
+  catcher.write(0);
 }
 
 void loop() {
@@ -141,7 +141,7 @@ void loop() {
       arm_angle = constrain((int)rx_byte[5], 0, 180);
       catch_command = (rx_byte[6] != 0);
       autonomous_command = (rx_byte[7] != 0);
-      Serial.println(arm_angle);
+      // Serial.println(arm_angle);
       arm.write(arm_angle);
       catcher.write(catch_command ? 180 : 90);
       if(rx_byte[6] == 0){
@@ -191,9 +191,9 @@ void loop() {
   }
   if (autonomous_command) {
     auto_control();
+    Serial.println(auto_L_count);
   } else {
     MotorControl(signal_x, signal_y);
-    Serial.println(L_count);
   }
   // Serial.print("R_count:");
   // Serial.println(R_count);

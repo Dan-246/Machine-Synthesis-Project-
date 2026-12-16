@@ -235,7 +235,7 @@ void updateAxis() {
   
   // アーム角度・キャッチするかしないか
   if (up_Pressed && !down_Pressed){
-    arm_angle = constrain(arm_angle + arm_constant,0,90);
+    arm_angle = constrain(arm_angle + arm_constant,0,180);
   } else if(down_Pressed && !up_Pressed){
     arm_angle = constrain(arm_angle - arm_constant,0,180);
   }
