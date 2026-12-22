@@ -45,7 +45,7 @@ boolean jPressed = false; // 温度チェックコマンド
 String thermoStatus = "---"; // 温度判定結果の表示用
 
 // アーム
-int arm_angle=0;  // 0-180の角度
+int arm_angle=10;  // 10-180の角度
 int catch_flag=0;
 int space_flag=0;
 int arm_constant = 10; // アーム角度の変わり幅
@@ -235,9 +235,9 @@ void updateAxis() {
   
   // アーム角度・キャッチするかしないか
   if (up_Pressed && !down_Pressed){
-    arm_angle = constrain(arm_angle + arm_constant,0,180);
+    arm_angle = constrain(arm_angle + arm_constant,10,180);
   } else if(down_Pressed && !up_Pressed){
-    arm_angle = constrain(arm_angle - arm_constant,0,180);
+    arm_angle = constrain(arm_angle - arm_constant,10,180);
   }
 }
 
