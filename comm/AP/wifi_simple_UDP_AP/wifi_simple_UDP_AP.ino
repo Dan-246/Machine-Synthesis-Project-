@@ -38,7 +38,8 @@
   volatile unsigned long L_count = 0;
   volatile unsigned long R_lastTime = 0;
   volatile unsigned long L_lastTime = 0;
-  const unsigned long DEBOUNCE_TIME = 70000; // 1ms
+  const unsigned long R_DEBOUNCE = 30000;
+  const unsigned long L_DEBOUNCE = 30000; // micro_s
 
   // モータードライバ
   const int R_Motor_pwm = 6;
@@ -54,14 +55,44 @@
   const int turn_lv = 150;
 
   // 自律制御
-  int auto_R_count = 0;
-  int auto_L_count = 0;
+  volatile int auto_R_count = 0;
+  volatile int auto_L_count = 0;
   int auto_control_num = 0;
-  const int kP = 20;
+  const float k1 = 20.0;
+  const float k2 = 2.0;
   const int auto_motor_min = 30;
-  const int auto_motor_max = 150;
-  const int auto_thermo_time = 50000;    // 温度チェックの待機時間
-  int auto_tableTemp = 0;    // 自動制御の際の温度判定結果
+  const int auto_motor_max = 255;
+  const float distance_tires = 104; //[mm]
+  const int encoder_N = 24; //[pulse/rot]
+  const float radius_tires = 18.0; //[mm]
+  int auto_wait_time_rec = 0;
+  const int arm_wait_time = 1500;
+  enum Arm_state {
+    arm_UP,
+    arm_MIDDLE,
+    arm_DOWN
+  };
+  Arm_state UP = arm_UP;
+  Arm_state MIDDLE = arm_MIDDLE;
+  Arm_state DOWN = arm_DOWN;
+  const int arm_UP_angle = 10;
+  const int arm_MIDDLE_angle = 90;
+  const int arm_DOWN_angle = 180;
+  enum Catcher_state {
+    catcher_grab,
+    catcher_release
+  };
+  Catcher_state GRAB = catcher_grab;
+  Catcher_state RELEASE = catcher_release;
+  const int catcher_grab_angle = 60;
+  const int catcher_release_angle = 150;
+  const unsigned long auto_thermo_time = 50000;
+  int auto_tableTemp = 0;
+  bool auto_thermo_waiting = false;
+  unsigned long auto_thermo_started_at = 0;
+  unsigned long auto_thermo_sampled_at = 0;
+  int auto_thermo_sum = 0;
+  int auto_thermo_count = 0;
 
   // Wi-Fi・UDP通信
   char SSID[] = "cafe_20";
@@ -121,8 +152,14 @@
   //自律制御
   void auto_control_loop();
   void auto_count_reset();
+  void auto_move(int target_R, int target_L);
   void auto_straight(int pulse_num);
   int auto_thermocheck();
+  void auto_turn(int turn_deg);
+  bool auto_wait(int auto_wait_time);
+  void auto_reach_by_ultrasonic(long target_dis);
+  void auto_arm (Arm_state state);
+  void auto_catcher (Catcher_state state);
 
   //通信・コントローラ
   void wifi_setup();
@@ -222,7 +259,7 @@
   void R_encord() {
   unsigned long now = micros();
 
-    if (now - R_lastTime >= DEBOUNCE_TIME) {
+    if (now - R_lastTime >= R_DEBOUNCE) {
       if (R_Msignal > 0) {
         auto_R_count = auto_R_count + 1;
         R_count = R_count + 1;
@@ -239,7 +276,7 @@
   void L_encord() {
     unsigned long now = micros();
 
-    if (now - L_lastTime >= DEBOUNCE_TIME) {
+    if (now - L_lastTime >= L_DEBOUNCE) {
       if (L_Msignal > 0) {
         auto_L_count = auto_L_count + 1;
         L_count = L_count + 1;
@@ -252,8 +289,6 @@
       L_lastTime = now;
     }
   }
-
-
 
 //endregion
 
@@ -332,18 +367,25 @@
 //endregion
 
 //region 自律制御
-
   void auto_control_loop() {
     switch (auto_control_num) {
       case 0:
-        auto_straight(100);
+        auto_catcher (GRAB);
         break;
       case 1:
-        auto_straight(-100);
-        // Serial.print("left:");
-        // Serial.print(auto_L_count);
-        // Serial.print(" , right:");
-        // Serial.println(auto_R_count);
+        auto_catcher (RELEASE);
+        break;
+      case 2:
+        auto_reach_by_ultrasonic(5);
+        break;
+      case 3:
+        if(auto_wait(5000)){
+          auto_control_num ++;
+        }
+        break;
+      case 4:
+        auto_thermocheck();
+        auto_control_num ++;
         break;
       default:
         auto_control_num = 0;
@@ -355,60 +397,207 @@
     auto_L_count = 0;
   }
 
-  void auto_straight(int pulse_num) {
-    //前進
-    if (pulse_num > 0) {
-      //目標値前
-      if (pulse_num > auto_R_count && pulse_num > auto_L_count) {
-        R_Msignal = constrain(kP * (pulse_num - auto_R_count), auto_motor_min, auto_motor_max);
-        L_Msignal = constrain(kP * (pulse_num - auto_L_count), auto_motor_min, auto_motor_max);
-        MotorDrive(R_Msignal, L_Msignal);
+  void auto_move(int target_R, int target_L) {
+
+    //両方とも目標値が0なら停止
+    if (target_R == 0 && target_L == 0) {
+      MotorDrive(0, 0);
+      auto_count_reset();
+      auto_control_num++;
+      return;
+    }
+
+    //偏差
+    float error_R = target_R - auto_R_count;
+    float error_L = target_L - auto_L_count;
+
+    //両方に目標移動量がある場合のみ同期補正
+    float progress_error = 0;
+    if (target_R != 0 && target_L != 0) {
+
+      float progress_R = (float)auto_R_count / target_R;
+      float progress_L = (float)auto_L_count / target_L;
+
+      progress_error = progress_R - progress_L;
+
+    }
+
+    //入力信号(仮)
+    float u_R = k1 * error_R - k2 * progress_error;
+    float u_L = k1 * error_L + k2 * progress_error;
+
+    //入力信号の修正
+
+    //目標方向と逆向きの出力にならないよう制限
+    if (target_R > 0) u_R = max(0.0, u_R);
+    if (target_R < 0) u_R = min(0.0, u_R);
+
+    if (target_L > 0) u_L = max(0.0, u_L);
+    if (target_L < 0) u_L = min(0.0, u_L);
+
+    //スケーリング
+    if ( max(fabs(u_R), fabs(u_L)) > auto_motor_max) {
+      float scale = auto_motor_max / max(fabs(u_R), fabs(u_L));
+      u_R = u_R * scale;
+      u_L = u_L * scale;
+    }
+
+    //入力の最低値を適用
+    if (fabs(u_R) < auto_motor_min) {
+      if (u_R >= 0) {
+        u_R = auto_motor_min;
       }
-      //目標付近
-      if (pulse_num <= auto_R_count && pulse_num > auto_L_count) {
-        L_Msignal = constrain(kP * (pulse_num - auto_L_count), auto_motor_min, auto_motor_max);
-        MotorDrive(0, L_Msignal);
-      }
-      if (pulse_num > auto_R_count && pulse_num <= auto_L_count) {
-        R_Msignal = constrain(kP * (pulse_num - auto_R_count), auto_motor_min, auto_motor_max);
-        MotorDrive(R_Msignal, 0);
-      }
-      //目標値
-      if (pulse_num <= auto_R_count && pulse_num <= auto_L_count) {
-        R_Msignal = 0;
-        L_Msignal = 0;
-        MotorDrive(0, 0);
-        auto_count_reset();
-        auto_control_num = auto_control_num + 1;
+      if (u_R < 0) {
+        u_R = -auto_motor_min;
       }
     }
-    //後進
-    if (pulse_num < 0) {
-      //目標値前
-      if (pulse_num < auto_R_count && pulse_num < auto_L_count) {
-        R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_max, -auto_motor_min);
-        L_Msignal = constrain(kP * (pulse_num - auto_L_count), -auto_motor_max, -auto_motor_min);
-        MotorDrive(R_Msignal, L_Msignal);
+
+    if (fabs(u_L) < auto_motor_min) {
+      if (u_L >= 0) {
+        u_L = auto_motor_min;
       }
-      //目標付近
-      if (pulse_num >= auto_R_count && pulse_num < auto_L_count) {
-        L_Msignal = constrain(kP * (pulse_num - auto_L_count), -auto_motor_max, -auto_motor_min);
-        MotorDrive(0, L_Msignal);
+      if (u_L < 0) {
+        u_L = -auto_motor_min;
       }
-      if (pulse_num < auto_R_count && pulse_num >= auto_L_count) {
-        R_Msignal = constrain(kP * (pulse_num - auto_R_count), -auto_motor_max, -auto_motor_min);
-        MotorDrive(R_Msignal, 0);
-      }
-      //目標値
-      if (pulse_num >= auto_R_count && pulse_num >= auto_L_count) {
-        R_Msignal = 0;
-        L_Msignal = 0;
+    }
+
+    //目標に到達したタイヤは停止
+    //到達判定は目標値の符号を考慮
+    bool reached_R =
+      (target_R == 0) ||
+      (target_R > 0 && auto_R_count >= target_R) ||
+      (target_R < 0 && auto_R_count <= target_R);
+
+    bool reached_L =
+      (target_L == 0) ||
+      (target_L > 0 && auto_L_count >= target_L) ||
+      (target_L < 0 && auto_L_count <= target_L);
+
+    if (reached_R) u_R = 0;
+    if (reached_L) u_L = 0;
+
+    //両輪が目標に到達したら終了
+    if (reached_R && reached_L) {
         MotorDrive(0, 0);
         auto_count_reset();
-        auto_control_num = auto_control_num + 1;
+        auto_control_num++;
+        return;
+      }
+
+    MotorDrive((int)u_R, (int)u_L);
+  }
+
+
+  //直進
+  void auto_straight(int pulse_num) {
+    auto_move(pulse_num, pulse_num);
+  }
+
+
+  // その場旋回
+  void auto_turn(int turn_deg) {
+
+    if (turn_deg == 0) return;
+
+    float target_count =
+      -(float)turn_deg * distance_tires * encoder_N
+      / (720.0 * radius_tires);
+
+    int target_L = (int)target_count;
+    int target_R = -target_L;
+
+    auto_move(target_R, target_L);
+  }
+
+  bool auto_wait(int auto_wait_time) {
+    if(auto_wait_time_rec == 0){
+      auto_wait_time_rec = millis();
+    }
+    if(auto_wait_time_rec != 0){
+      if(millis() - auto_wait_time_rec < auto_wait_time){
+        return 0;
+      }
+      if(millis() - auto_wait_time_rec >= auto_wait_time){
+        auto_wait_time_rec = 0;
+        return 1;
       }
     }
   }
+
+
+  //試作中
+  void auto_reach_by_ultrasonic(long target_dis) {
+    long d = ultrasonicDistance();
+    long d_error = d - target_dis;
+    if (fabs(d_error) == 0) {
+      MotorDrive(0, 0);
+      auto_control_num++;
+      return;
+    }
+
+    int target_pulse = (int)(encoder_N * 10*d_error / (2*PI*radius_tires));
+    auto_straight(target_pulse);
+    //Serial.print("Distance: ");
+    //Serial.println(d);
+
+  }
+
+  void auto_arm (Arm_state state) {
+    if(state == arm_UP){
+      arm.write(arm_UP_angle);
+    }
+    if(state == arm_MIDDLE){
+      arm.write(arm_MIDDLE_angle);
+    }
+    if(state == arm_DOWN){
+      arm.write(arm_DOWN_angle);
+    }
+    if(auto_wait(arm_wait_time)){
+      auto_control_num++;
+    }
+  }
+
+  void auto_catcher (Catcher_state state) {
+    if(state == catcher_grab){
+      catcher.write(catcher_grab_angle);
+    }
+    if(state == catcher_release){
+      catcher.write(catcher_release_angle);
+    }
+    if(auto_wait(arm_wait_time)){
+      auto_control_num++;
+    }
+  }
+
+  // -1: 測定中、0: COOL、1: HOT。loop()から繰り返し呼ぶ。
+  int auto_thermocheck() {
+    unsigned long now = millis();
+    if (!auto_thermo_waiting) {
+      auto_thermo_waiting = true;
+      auto_thermo_started_at = now;
+      auto_thermo_sum = 0;
+      auto_thermo_count = 0;
+      return -1;
+    }
+    if (now - auto_thermo_started_at < auto_thermo_time) return -1;
+    if (auto_thermo_count > 0 && now - auto_thermo_sampled_at < THERMO_INTERVAL) return -1;
+
+    auto_thermo_sum += analogRead(thermo);
+    auto_thermo_count++;
+    auto_thermo_sampled_at = now;
+    if (auto_thermo_count < SIZE) return -1;
+
+    float auto_thermo_average = (float)auto_thermo_sum / SIZE;
+    auto_tableTemp = (auto_thermo_average <= 850) ? 1 : 0;
+    if (auto_tableTemp != displayedTemp) {
+      LED_print(0, 1, auto_tableTemp ? "HOT" : " 0 ", NO_SCROLL);
+      displayedTemp = auto_tableTemp;
+    }
+    LED_print(0, 1, auto_tableTemp ? "HOT" : " 0 ", NO_SCROLL);
+    auto_thermo_waiting = false;
+    return auto_tableTemp;
+  }
+
 
 //endregion
 
@@ -555,28 +744,5 @@ void loop() {
   // Serial.print("L_count");
   // Serial.println(L_count);
   // Serial.println(ultrasonicDistance());
-}
-
-// region 自動制御関数
-int auto_thermocheck(){
-  auto_tableTemp = 0;
-  dataCount = 0;
-  writeIndex = 0;
-  auto_wait(auto_thermo_time);
-  for (int i = 0; i < 3;i++){
-    addValue(analogRead(thermo));
-    auto_wait(200);
-  }
-  thermoAverage = getAverage();
-  if (thermoAverage <= 850) {
-    auto_tableTemp = 1;   // HOT
-  } else {
-    auto_tableTemp = 0;   // COOL
-  }
-  if (auto_tableTemp != displayedTemp) {
-    LED_print(0, 1, auto_tableTemp ? "HOT" : " 0 ", NO_SCROLL);
-    displayedTemp = auto_tableTemp;
-  } 
-  return auto_tableTemp;
 }
 
