@@ -1,81 +1,66 @@
-//WiFI関連のライブラリ
-#include "WiFiS3.h"
-#include "WiFiUdp.h"
 #include "ArduinoGraphics.h"
 #include "Arduino_LED_Matrix.h"
 
 ArduinoLEDMatrix matrix;
-char message[10];
-
 
 const int thermo = A0;
-int thermo_list[5];
-const int SIZE = 5; // 要素数
-int buffer[SIZE]; // 値を格納する配列
-int writeIndex = 0; // 次に書き込む位置
-int dataCount = 0;  // 現在入っているデータの数（最大5)
+const int SIZE = 3;
+int buffer[SIZE];
+int writeIndex = 0;
+int dataCount = 0;
 float thermoAverage = 0.0;
-int tableTemp = 0; // テーブル温度（0:cool,1:hot）
+int tableTemp = 0;  // 0: COOL, 1: HOT
+int displayedTemp = -1;
+int rawValue = 0;
 
-
+unsigned long lastThermoAt = 0;
+unsigned long lastPrintAt = 0;
+const unsigned long THERMO_INTERVAL = 20;
+const unsigned long PRINT_INTERVAL = 100;
 
 void setup() {
   Serial.begin(115200);
   matrix.begin();
+  pinMode(thermo, INPUT);
+  lastThermoAt = millis() - THERMO_INTERVAL;
 }
 
 void loop() {
-  // while(true){
-  //   addValue(analogRead(thermo));
-  //   printFIFO();
-  //   thermoAverage = getAverage();
-  //   if(thermoAverage <= 900){
-  //     Serial.println("======HOT======");
-  //     delay(100000);
-  //     break;
-  //   }
-  //   delay(500);
-  // }
+  unsigned long now = millis();
+  if (now - lastThermoAt >= THERMO_INTERVAL) {
+    lastThermoAt = now;
+    thermoCheck();
+  }
 
-  thermoCheck();
-  delay(500);
+  if (dataCount > 0 && now - lastPrintAt >= PRINT_INTERVAL) {
+    lastPrintAt = now;
+    Serial.print("A0: ");
+    Serial.print(rawValue);
+    Serial.print("  average: ");
+    Serial.print(thermoAverage);
+    Serial.print("  result: ");
+    Serial.println(tableTemp ? "HOT" : "COOL");
+  }
 }
 
-// 値を追加する関数（満杯なら一番古い値を上書き）
 void addValue(int newValue) {
   buffer[writeIndex] = newValue;
-  // 書き込み位置を1つ進め、5になったら0に戻る（剰余演算）
   writeIndex = (writeIndex + 1) % SIZE;
-  // まだ5個埋まっていない場合のみカウントを増やす
   if (dataCount < SIZE) {
     dataCount++;
   }
 }
 
-// 配列の中身を古い順に表示する関数
-void printFIFO() {
-  Serial.print("現在のリスト（古い順）: ");
-  // 一番古いデータの位置を計算
-  int oldestIndex = (dataCount < SIZE) ? 0 : writeIndex;
-  for (int i = 0; i < dataCount; i++) {
-    int index = (oldestIndex + i) % SIZE;
-    Serial.print(buffer[index]);
-    Serial.print(" ");
-  }
-  Serial.println();
-}
-
-float getAverage(){
-  if(dataCount == 0) return 0.0; // 0除算防止
-  long sum = 0;  // 合計値が大きくなってもオーバーフローしないようlong型にする
+float getAverage() {
+  if (dataCount == 0) return 0.0;
+  long sum = 0;
   for (int i = 0; i < dataCount; i++) {
     sum += buffer[i];
   }
-  // 小数点以下まで正確に計算するためfloatにキャストして割る
   return (float)sum / dataCount;
 }
 
-void LED_print(int x, int y, char text[], int scroll) {
+void LED_print(int x, int y, const char text[], int scroll) {
   matrix.beginDraw();
   matrix.textScrollSpeed(80);
   matrix.stroke(0xFFFFFFFF);
@@ -86,17 +71,13 @@ void LED_print(int x, int y, char text[], int scroll) {
   matrix.endDraw();
 }
 
-void thermoCheck(){
-  addValue(analogRead(thermo));
-  printFIFO();
+void thermoCheck() {
+  rawValue = analogRead(thermo);
+  addValue(rawValue);
   thermoAverage = getAverage();
-  Serial.println(thermoAverage);
-  if(thermoAverage <= 900){
-    LED_print(0, 1, "HOT", NO_SCROLL);
-    tableTemp = 1;
-    Serial.println("======HOT======");
-  } else{
-    LED_print(0,1," 0 ",NO_SCROLL);
-    tableTemp = 0;
+  tableTemp = (thermoAverage <= 850) ? 1 : 0;
+  if (tableTemp != displayedTemp) {
+    LED_print(0, 1, tableTemp ? "HOT" : " 0 ", NO_SCROLL);
+    displayedTemp = tableTemp;
   }
 }

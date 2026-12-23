@@ -19,7 +19,6 @@
 
   // サーミスタ・リングバッファ
   const int thermo = A0;
-  int thermo_list[5];
   const int SIZE = 3;
   int buffer[SIZE];
   int writeIndex = 0;
@@ -61,6 +60,8 @@
   const int kP = 20;
   const int auto_motor_min = 30;
   const int auto_motor_max = 150;
+  const int auto_thermo_time = 50000;    // 温度チェックの待機時間
+  int auto_tableTemp = 0;    // 自動制御の際の温度判定結果
 
   // Wi-Fi・UDP通信
   char SSID[] = "cafe_20";
@@ -121,6 +122,7 @@
   void auto_control_loop();
   void auto_count_reset();
   void auto_straight(int pulse_num);
+  int auto_thermocheck();
 
   //通信・コントローラ
   void wifi_setup();
@@ -553,5 +555,28 @@ void loop() {
   // Serial.print("L_count");
   // Serial.println(L_count);
   // Serial.println(ultrasonicDistance());
+}
+
+// region 自動制御関数
+int auto_thermocheck(){
+  auto_tableTemp = 0;
+  dataCount = 0;
+  writeIndex = 0;
+  auto_wait(auto_thermo_time);
+  for (int i = 0; i < 3;i++){
+    addValue(analogRead(thermo));
+    auto_wait(200);
+  }
+  thermoAverage = getAverage();
+  if (thermoAverage <= 850) {
+    auto_tableTemp = 1;   // HOT
+  } else {
+    auto_tableTemp = 0;   // COOL
+  }
+  if (auto_tableTemp != displayedTemp) {
+    LED_print(0, 1, auto_tableTemp ? "HOT" : " 0 ", NO_SCROLL);
+    displayedTemp = auto_tableTemp;
+  } 
+  return auto_tableTemp;
 }
 
