@@ -45,8 +45,9 @@ boolean jPressed = false; // 温度チェックコマンド
 String thermoStatus = "---"; // 温度判定結果の表示用
 
 // アーム
-int arm_angle=0;  // 0-180の角度
+int arm_angle=10;  // 10-180の角度
 int catch_flag=0;
+int space_flag=0;
 int arm_constant = 10; // アーム角度の変わり幅
 int catch_state = 0;
 
@@ -112,6 +113,7 @@ void draw() {
   text("Y axis (S / W): " + axis[1], 50, 200);  
   text("Arm degree : "+ arm_angle, 50, 300);
   text("Catch(Enter) : " + catch_flag, 50, 350);
+  text("Auto(Space) : " + space_flag, 50, 400);
 
   
   
@@ -148,6 +150,7 @@ void keyPressed() {
   boolean prevState = wPressed || aPressed || sPressed || dPressed ||
                       first_Pressed || second_Pressed || third_Pressed || fourth_Pressed || jPressed || up_Pressed || down_Pressed || space_Pressed || enter_Pressed ;
   boolean catchToggled = false;
+  boolean spaceToggled = false;
   if (key == 'w' || key == 'W') wPressed = true;
   if (key == 'a' || key == 'A') aPressed = true;
   if (key == 's' || key == 'S') sPressed = true;
@@ -165,13 +168,19 @@ void keyPressed() {
     catch_flag = 1 - catch_flag;
     catchToggled = true;
   }
-  if(key == ' ') space_Pressed = true;
+  // Spaceを押した瞬間だけ自動走行状態を反転する
+  if (key == ' ' && !space_Pressed) {
+    space_Pressed = true;
+    space_flag = 1 - space_flag;
+    spaceToggled = true;
+  }
+
   
 // どれかのキーが「新しく押された瞬間」だけ即座に送信（押しっぱなし中はdraw()の50ms間隔に任せる）
   boolean currState = wPressed || aPressed || sPressed || dPressed || 
                       first_Pressed || second_Pressed || third_Pressed || fourth_Pressed || jPressed || up_Pressed || down_Pressed || space_Pressed || enter_Pressed ;
   
-  if (catchToggled || (!prevState && currState)) {
+  if (catchToggled || spaceToggled || (!prevState && currState)) {
     updateAxis();
     sendAxis();
     lastSendAt = millis(); // 定期送信タイマーをリセット
@@ -226,9 +235,9 @@ void updateAxis() {
   
   // アーム角度・キャッチするかしないか
   if (up_Pressed && !down_Pressed){
-    arm_angle = constrain(arm_angle + arm_constant,0,90);
+    arm_angle = constrain(arm_angle + arm_constant,10,180);
   } else if(down_Pressed && !up_Pressed){
-    arm_angle = constrain(arm_angle - arm_constant,0,180);
+    arm_angle = constrain(arm_angle - arm_constant,10,180);
   }
 }
 
@@ -269,7 +278,7 @@ void sendAxis() {
   // アーム角度
   tx[5] = (byte)(arm_angle & 0xFF);
   tx[6] = (byte)(catch_flag); // キャッチ状態（1:キャッチ、0:解除）
-  tx[7] = (byte)(space_Pressed ? 1: 0); // 自律・遠隔切り替え
+  tx[7] = (byte)(space_flag); // 自動走行状態（1:オン、0:オフ）
 
   DatagramPacket packet = new DatagramPacket(tx, tx.length, remoteAddress, PORT);
   try {
